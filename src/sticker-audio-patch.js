@@ -3,10 +3,11 @@
 /**
  * Sound stickers.
  *
- * A WhatsApp sticker with sound is a regular `StickerMessage` that carries a
- * complete `AudioMessage` in protobuf field 26. Baileys' generated schema has no
- * such field, so this module wraps `StickerMessage.encode` and appends the
- * pre-encoded audio bytes right after the known fields.
+ * Native sound stickers use Message field 134, containing field 1 (Message),
+ * containing a StickerMessage with field 24 = 0 and field 26 (AudioMessage).
+ * Baileys' generated schema omits those fields. Both encoders are patched so
+ * relayMessage still sees a sticker and computes the correct media type, while
+ * the encrypted bytes include the native wrapper, including on our other devices.
  *
  * The audio to attach is looked up by the sticker's `fileSha256`, so only the
  * sticker that was explicitly registered gets the extra field; every other
@@ -18,9 +19,12 @@
  * too, or the resent sticker arrives muted.
  */
 
-const { log } = require('./logger');
 const { createTtlCache } = require('./ttl-cache');
 
+/** Native sound-sticker wrapper inside Message (its official name is not yet known). */
+const SOUND_STICKER_MESSAGE_FIELD = 134;
+/** Required varint field observed as zero in native sound stickers. */
+const STICKER_FIELD_24 = 24;
 /** Field number of the embedded audio inside `StickerMessage`. */
 const STICKER_AUDIO_FIELD = 26;
 
@@ -54,29 +58,48 @@ function detachAudio(fileSha256) {
 }
 
 /**
- * Wraps `proto.Message.StickerMessage.encode`. Safe to call more than once.
+ * Wraps the Message and StickerMessage encoders. Safe to call more than once.
  *
  * @param {any} proto The `proto` namespace exported by Baileys.
  */
 function installStickerAudioPatch(proto) {
-    const StickerMessage = proto.Message.StickerMessage;
-    if (StickerMessage.encode[PATCHED]) return;
+    const Message = proto.Message;
+    if (Message.encode[PATCHED]) return;
+    const StickerMessage = Message.StickerMessage;
 
     const originalEncode = StickerMessage.encode;
     const patchedEncode = function (message, writer) {
         const result = originalEncode.call(this, message, writer);
-        try {
-            if (message && message.fileSha256) {
-                const audio = pendingAudio.get(keyOf(message.fileSha256));
-                if (audio) result.uint32(STICKER_AUDIO_TAG).bytes(audio);
+        if (message && message.fileSha256) {
+            const audio = pendingAudio.get(keyOf(message.fileSha256));
+            if (audio) {
+                result.uint32(STICKER_FIELD_24 << 3).uint32(0);
+                result.uint32(STICKER_AUDIO_TAG).bytes(audio);
             }
-        } catch (error) {
-            log('ERR', `could not embed the audio in the sticker: ${error.message}`);
         }
         return result;
     };
     patchedEncode[PATCHED] = true;
     StickerMessage.encode = patchedEncode;
+
+    const originalMessageEncode = Message.encode;
+    const patchedMessageEncode = function (message, writer) {
+        const sticker = message && message.stickerMessage;
+        const audio = sticker && sticker.fileSha256 && pendingAudio.get(keyOf(sticker.fileSha256));
+        if (!audio) return originalMessageEncode.call(this, message, writer);
+
+        // Keep the caller's sticker intact for media routing, quoting and retries.
+        const { stickerMessage, ...otherFields } = message;
+        const result = originalMessageEncode.call(this, otherFields, writer);
+        const inner = originalMessageEncode.call(this, { stickerMessage }).finish();
+        return result.uint32((SOUND_STICKER_MESSAGE_FIELD << 3) | 2)
+            .fork().uint32(10).bytes(inner).ldelim();
+    };
+    patchedMessageEncode[PATCHED] = true;
+    Message.encode = patchedMessageEncode;
 }
 
-module.exports = { AUDIO_TTL_MS, STICKER_AUDIO_FIELD, STICKER_AUDIO_TAG, attachAudio, detachAudio, installStickerAudioPatch };
+module.exports = {
+    AUDIO_TTL_MS, SOUND_STICKER_MESSAGE_FIELD, STICKER_FIELD_24, STICKER_AUDIO_FIELD, STICKER_AUDIO_TAG,
+    attachAudio, detachAudio, installStickerAudioPatch
+};

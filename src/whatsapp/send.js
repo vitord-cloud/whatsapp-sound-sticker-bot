@@ -23,7 +23,7 @@ const { runStep } = require('../retry');
 const { computeWaveform } = require('../media/audio');
 const { STICKER_SIZE } = require('../media/sticker');
 const { parseRawFields, findBytesField, describeRawFields } = require('../protobuf');
-const { STICKER_AUDIO_FIELD, attachAudio } = require('../sticker-audio-patch');
+const { SOUND_STICKER_MESSAGE_FIELD, STICKER_AUDIO_FIELD, attachAudio } = require('../sticker-audio-patch');
 
 const AUDIO_MIMETYPE = 'audio/ogg; codecs=opus';
 /** Field number of `stickerMessage` inside `Message`. */
@@ -44,7 +44,14 @@ const CONNECTION_WAIT_MS = 60_000;
  * @returns {number | null} Size of the embedded audio message, or `null` if missing.
  */
 function embeddedAudioSize(encodedMessage) {
-    const sticker = findBytesField(parseRawFields(encodedMessage), MESSAGE_STICKER_FIELD);
+    let fields = parseRawFields(encodedMessage);
+    const wrapper = findBytesField(fields, SOUND_STICKER_MESSAGE_FIELD);
+    if (wrapper) {
+        const inner = findBytesField(parseRawFields(wrapper.payload), 1);
+        if (!inner) return null;
+        fields = parseRawFields(inner.payload);
+    }
+    const sticker = findBytesField(fields, MESSAGE_STICKER_FIELD);
     if (!sticker) return null;
     const audio = findBytesField(parseRawFields(/** @type {Buffer} */ (sticker.payload)), STICKER_AUDIO_FIELD);
     return audio ? /** @type {number} */ (audio.length) : null;
@@ -103,7 +110,7 @@ function upload(connection, name, media) {
  */
 async function sendSoundSticker(connection, chatJid, { webpPath, oggPath, seconds, quoted, debug = false }) {
     const uploadedAudio = await upload(connection, 'upload audio',
-        { audio: fs.readFileSync(oggPath), mimetype: AUDIO_MIMETYPE, seconds });
+        { audio: fs.readFileSync(oggPath), mimetype: AUDIO_MIMETYPE, seconds, ptt: false });
     const waveform = await runStep('waveform', () => computeWaveform(oggPath));
     const uploadedSticker = await upload(connection, 'upload sticker',
         { sticker: fs.readFileSync(webpPath), isAnimated: true });
@@ -115,7 +122,7 @@ async function sendSoundSticker(connection, chatJid, { webpPath, oggPath, second
         fileSha256: audio.fileSha256,
         fileLength: audio.fileLength,
         seconds,
-        ptt: true,
+        ptt: false,
         mediaKey: audio.mediaKey,
         fileEncSha256: audio.fileEncSha256,
         directPath: audio.directPath,
@@ -141,9 +148,11 @@ async function sendSoundSticker(connection, chatJid, { webpPath, oggPath, second
     const encoded = Buffer.from(proto.Message.encode(message.message).finish());
     if (debug) console.log(`[RAW-OUT] outgoing message:\n${describeRawFields(encoded)}`);
     const audioSize = embeddedAudioSize(encoded);
-    log('CHECK', audioSize !== null
-        ? `audio embedded in the sticker (${audioSize} bytes, ${seconds}s)`
-        : 'the audio is NOT embedded in the sticker; it will arrive muted');
+    const hasNativeWrapper = Boolean(findBytesField(parseRawFields(encoded), SOUND_STICKER_MESSAGE_FIELD));
+    if (!hasNativeWrapper || audioSize === null) {
+        throw new Error('The native sound-sticker wrapper or its audio is missing');
+    }
+    log('CHECK', `native sound sticker with embedded audio (${audioSize} bytes, ${seconds}s)`);
 
     connection.rememberSent(message.key.id, message.message);
     await runStep('send message', async () => {
