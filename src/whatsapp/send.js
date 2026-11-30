@@ -21,6 +21,7 @@ const { prepareWAMessageMedia, generateWAMessageFromContent, proto } = require('
 const { log } = require('../logger');
 const { runStep } = require('../retry');
 const { computeWaveform } = require('../media/audio');
+const { createAudioSidecar } = require('../media/audio-sidecar');
 const { STICKER_SIZE } = require('../media/sticker');
 const { parseRawFields, findBytesField, describeRawFields } = require('../protobuf');
 const { SOUND_STICKER_MESSAGE_FIELD, STICKER_AUDIO_FIELD, attachAudio } = require('../sticker-audio-patch');
@@ -109,13 +110,16 @@ function upload(connection, name, media) {
  * @returns {Promise<UploadedMedia>}
  */
 async function sendSoundSticker(connection, chatJid, { webpPath, oggPath, seconds, quoted, debug = false }) {
+    const audioData = fs.readFileSync(oggPath);
     const uploadedAudio = await upload(connection, 'upload audio',
-        { audio: fs.readFileSync(oggPath), mimetype: AUDIO_MIMETYPE, seconds, ptt: false });
+        { audio: audioData, mimetype: AUDIO_MIMETYPE, seconds, ptt: false });
     const waveform = await runStep('waveform', () => computeWaveform(oggPath));
     const uploadedSticker = await upload(connection, 'upload sticker',
         { sticker: fs.readFileSync(webpPath), isAnimated: true });
 
     const audio = uploadedAudio.audioMessage;
+    audio.streamingSidecar = await runStep('audio streaming metadata', () =>
+        createAudioSidecar(audioData, audio.mediaKey, audio.fileEncSha256));
     const audioMessageBytes = proto.Message.AudioMessage.encode(proto.Message.AudioMessage.create({
         url: audio.url,
         mimetype: AUDIO_MIMETYPE,
@@ -127,7 +131,8 @@ async function sendSoundSticker(connection, chatJid, { webpPath, oggPath, second
         fileEncSha256: audio.fileEncSha256,
         directPath: audio.directPath,
         mediaKeyTimestamp: audio.mediaKeyTimestamp || Math.floor(Date.now() / 1000),
-        waveform
+        waveform,
+        streamingSidecar: audio.streamingSidecar
     })).finish();
 
     const sticker = uploadedSticker.stickerMessage;
@@ -152,7 +157,8 @@ async function sendSoundSticker(connection, chatJid, { webpPath, oggPath, second
     if (!hasNativeWrapper || audioSize === null) {
         throw new Error('The native sound-sticker wrapper or its audio is missing');
     }
-    log('CHECK', `native sound sticker with embedded audio (${audioSize} bytes, ${seconds}s)`);
+    log('CHECK', `native sound sticker with embedded audio (${audioSize} bytes, ${seconds}s, ` +
+        `streaming metadata ${audio.streamingSidecar.length} bytes)`);
 
     connection.rememberSent(message.key.id, message.message);
     await runStep('send message', async () => {

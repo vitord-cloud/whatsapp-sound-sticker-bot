@@ -137,7 +137,7 @@ async function handleStickerCommand({ connection, config }, message, videoMessag
         const uploaded = await sendSoundSticker(connection, chat, {
             webpPath: webp,
             oggPath: ogg,
-            seconds: Math.max(1, Math.round(finalDuration)),
+            seconds: Math.max(1, Math.ceil(finalDuration)),
             quoted: config.replyToMessage ? message : undefined,
             debug: config.debug
         });
@@ -183,7 +183,7 @@ async function handleTestCommand({ connection, config }, message, videoMessage) 
             await extractAudio(video, ogg, finalDuration, { mode: variant.mode, kbps: config.audioKbps, leadMs: config.audioLeadMs });
             const label = `Variant ${index + 1}: ${variant.label} (${formatKb(fs.statSync(ogg).size)})`;
             await sendText(connection, chat, label);
-            await sendSoundSticker(connection, chat, { webpPath: webp, oggPath: ogg, seconds: Math.max(1, Math.round(finalDuration)), debug: config.debug });
+            await sendSoundSticker(connection, chat, { webpPath: webp, oggPath: ogg, seconds: Math.max(1, Math.ceil(finalDuration)), debug: config.debug });
             log('TEST', label);
         }
     } finally {

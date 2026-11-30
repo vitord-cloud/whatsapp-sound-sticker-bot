@@ -16,7 +16,8 @@ installStickerAudioPatch(proto);
 
 const sha = Buffer.alloc(32, 7);
 const audioBytes = () => proto.Message.AudioMessage.encode(
-    proto.Message.AudioMessage.create({ seconds: 9, fileLength: 1234, ptt: false, mimetype: 'audio/ogg; codecs=opus' })).finish();
+    proto.Message.AudioMessage.create({ seconds: 9, fileLength: 1234, ptt: false,
+        mimetype: 'audio/ogg; codecs=opus', streamingSidecar: Buffer.alloc(10, 5) })).finish();
 const encodeSticker = (fileSha256) => Buffer.from(proto.Message.StickerMessage.encode(
     proto.Message.StickerMessage.create({ fileSha256, isAnimated: true, width: 512, height: 512 })).finish());
 
@@ -87,6 +88,8 @@ test('a full Message uses the observed native sound-sticker wire format', () => 
         const inner = findBytesField(parseRawFields(wrapper.payload), 1);
         const rawSticker = findBytesField(parseRawFields(inner.payload), 26).payload;
         assert.equal(findVarint(parseRawFields(rawSticker), 24), 0);
+        const rawAudio = findBytesField(parseRawFields(rawSticker), 26).payload;
+        assert.deepEqual(Buffer.from(proto.Message.AudioMessage.decode(rawAudio).streamingSidecar), Buffer.alloc(10, 5));
         const incoming = readStickerAudio(rawSticker);
         assert.equal(incoming.key, sha.toString('base64'));
         assert.deepEqual(incoming.audio, { seconds: 9, bytes: 1234, ptt: 0 });
