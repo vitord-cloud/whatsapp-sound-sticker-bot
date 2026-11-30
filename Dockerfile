@@ -29,7 +29,6 @@ COPY scripts/healthcheck.js ./scripts/healthcheck.js
 
 # Session and outputs live in /data, owned by the unprivileged "node" user.
 RUN mkdir -p /data && chown node:node /data
-VOLUME ["/data"]
 USER node
 WORKDIR /data
 
