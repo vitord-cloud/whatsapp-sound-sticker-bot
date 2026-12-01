@@ -230,6 +230,8 @@ function createConnection({ config, onMessages, dependencies = {} }) {
                 if (socketGeneration !== generation) return;
                 try {
                     const firstSession = firstSessionGeneration === null || socketGeneration === firstSessionGeneration;
+                    const deliveryType = event.type === 'notify' || event.type === 'append' ? event.type : 'other';
+                    log('DELIVERY', `received ${event.messages.length} message(s), type ${deliveryType}`);
                     onMessages(event, socket, { firstSession });
                 } catch (handlerError) {
                     log('ERR', `message handler failed: ${describeError(handlerError)}`);
