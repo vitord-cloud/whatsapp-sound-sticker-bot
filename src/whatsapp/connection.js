@@ -93,7 +93,7 @@ function createConnection({ config, onMessages, dependencies = {} }) {
     const {
         makeWASocket = baileys.default,
         useMultiFileAuthState = baileys.useMultiFileAuthState,
-        fetchLatestBaileysVersion = baileys.fetchLatestBaileysVersion,
+        fetchLatestBaileysVersion: fetchWebVersion = baileys.fetchLatestWaWebVersion,
         makeCacheableSignalKeyStore = baileys.makeCacheableSignalKeyStore,
         backoff = BACKOFF,
         watchdogIntervalMs = WATCHDOG_INTERVAL_MS
@@ -200,8 +200,9 @@ function createConnection({ config, onMessages, dependencies = {} }) {
         if (sock) endSocket(sock);
         try {
             const { state, saveCreds } = await useMultiFileAuthState(config.sessionDir);
-            const { version, error } = await fetchLatestBaileysVersion();
-            if (error) log('CONNECTION', 'could not check the latest WhatsApp Web version; using the bundled one');
+            const { version, error } = await fetchWebVersion({ signal: AbortSignal.timeout(15_000) });
+            if (error) throw error;
+            log('CONNECTION', `using WhatsApp protocol version ${version.join('.')}`);
             if (socketGeneration !== generation || stopped) return;
 
             const socket = makeWASocket({
